@@ -67,8 +67,11 @@ class MonitorViewModel : ViewModel() {
                 else -> Status.MISSING
             }
             _state.update { s ->
-                val hist = if (snap.origSize != null && snap.memUsed != null) {
-                    (s.history + HistoryPoint(snap.origSize, snap.memUsed)).takeLast(HISTORY_MAX)
+                                // 先取值再判断：origSize / memUsed 是自定义 getter，Kotlin 不会做 smart cast
+                val o = snap.origSize
+                val p = snap.memUsed
+                val hist = if (o != null && p != null) {
+                    (s.history + HistoryPoint(o, p)).takeLast(HISTORY_MAX)
                 } else s.history
                 val prev = s.snapshot
                 val rates = if (prev != null && snap.time > prev.time) {
