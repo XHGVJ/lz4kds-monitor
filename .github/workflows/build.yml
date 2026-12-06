@@ -1,0 +1,128 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Restore keystore cache
+        id: ks-cache
+        uses: actions/cache@v4
+        with:
+          path: keystore/release.jks
+          key: lz4kds-release-keystore-v1
+
+      - name: Generate keystore if missing
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/release.jks ]; then
+            echo "首次构建：生成签名密钥"
+            keytool -genkeypair -v \
+              -keystore keystore/release.jks \
+              -storetype JKS \
+              -keyalg RSA -keysize 2048 -validity 10950 \
+              -alias lz4kds \
+              -storepass lz4kdsmonitor \
+              -keypass lz4kdsmonitor \
+              -dname "CN=LZ4KDS Monitor, OU=Personal, O=Personal, L=CN, ST=CN, C=CN"
+          else
+            echo "已恢复缓存的签名密钥"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Locate Android SDK
+        run: |
+          if [ -z "$ANDROID_HOME" ]; then
+            for d in /usr/local/lib/android/sdk "$HOME/Android/Sdk" /opt/android-sdk; do
+              if [ -d "$d" ]; then export ANDROID_HOME="$d"; break; fi
+            done
+            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          fi
+          echo "SDK = $ANDROID_HOME"
+          ls "$ANDROID_HOME"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Install SDK components
+        run: |
+          SDKMAN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMAN" ]; then
+            SDKMAN=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)
+          fi
+          echo "sdkmanager = $SDKMAN"
+          yes | "$SDKMAN" --licenses > /dev/null 2>&1 || true
+          "$SDKMAN" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Compute version
+        id: ver
+        run: |
+          VER_CODE="${{ github.run_number }}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VER_NAME="1.0.${VER_CODE}"
+          fi
+          echo "code=$VER_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "版本: $VER_NAME (code $VER_CODE)"
+
+      - name: Build release APK
+        run: |
+          gradle --no-daemon --stacktrace assembleRelease \
+            -PverCode=${{ steps.ver.outputs.code }} \
+            -PverName=${{ steps.ver.outputs.name }}
+
+      - name: Collect APK
+        if: always()
+        run: |
+          mkdir -p out
+          find app/build/outputs/apk/release -name '*.apk' -exec cp {} \
+            "out/lz4kds-monitor-${{ steps.ver.outputs.name }}.apk" \; 2>/dev/null || true
+          ls -lh out || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lz4kds-monitor-apk
+          path: out/*.apk
+          if-no-files-found: warn
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') && success()
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LZ4KDS 监视器 ${{ github.ref_name }}
+          body: |
+            **LZ4KDS 监视器 ${{ github.ref_name }}**
+
+            查看 zram + LZ4KDS(SDDC) 的实时压缩状态。
+
+            - 算法与压缩比、原始数据 / 压缩后 / 内存占用
+            - SDDC 相似性压缩统计（alias、delta、命中率、观察队列）
+            - 实时曲线（1s / 2s / 5s）
+            - 内存、swap、换页压力、内核与 zram 状态
+
+            需要 root（KernelSU / Magisk / APatch）。
+          files: out/*.apk
+          prerelease: false
+          make_latest: true
