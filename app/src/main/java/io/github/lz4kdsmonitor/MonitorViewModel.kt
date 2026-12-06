@@ -67,12 +67,16 @@ class MonitorViewModel : ViewModel() {
                 else -> Status.MISSING
             }
             _state.update { s ->
-                                // 先取值再判断：origSize / memUsed 是自定义 getter，Kotlin 不会做 smart cast
+                // 先取值再判断：origSize / memUsed 是自定义 getter，Kotlin 不会做 smart cast
                 val o = snap.origSize
                 val p = snap.memUsed
-                val hist = if (o != null && p != null) {
-                    (s.history + HistoryPoint(o, p)).takeLast(HISTORY_MAX)
-                } else s.history
+                val last = s.history.lastOrNull()
+                // 数值没变就不追加点：静止时避免曲线互相同构导致的无谓重组
+                val hist = when {
+                    o == null || p == null -> s.history
+                    last != null && last.logical == o && last.pool == p -> s.history
+                    else -> (s.history + HistoryPoint(o, p)).takeLast(HISTORY_MAX)
+                }
                 val prev = s.snapshot
                 val rates = if (prev != null && snap.time > prev.time) {
                     val dt = (snap.time - prev.time) / 1000.0

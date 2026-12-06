@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/** Gradle 命令行属性 -PverCode= -PverName= 由 CI 传入；本地构建时退回默认值。 */
+fun buildVersionCode(): Int = (project.findProperty("verCode") as String?)?.toIntOrNull() ?: 1
+fun buildVersionName(): String = (project.findProperty("verName") as String?) ?: "1.0.0"
+
 android {
     namespace = "io.github.lz4kdsmonitor"
     compileSdk = 35
@@ -12,17 +16,36 @@ android {
         applicationId = "io.github.lz4kdsmonitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = buildVersionCode()
+        versionName = buildVersionName()
+    }
+
+    signingConfigs {
+        // CI 用 keystore/release.jks（由 workflow 生成并缓存），本地没有就跳过签名配置，
+        // 这样 assembleDebug 在没有 keystore 的机器上也能直接跑。
+        val ksFile = rootProject.file("keystore/release.jks")
+        if (ksFile.exists()) {
+            create("release") {
+                storeFile = ksFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "lz4kdsmonitor"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "lz4kds"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: "lz4kdsmonitor"
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.findByName("release")
         }
         debug {
-            // 用 debug 签名，方便直接安装；不依赖本地 keystore
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -35,6 +58,11 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
     }
 }
 

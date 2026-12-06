@@ -79,6 +79,9 @@ import java.util.Locale
 fun MonitorScreen(vm: MonitorViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    // 卡片用的快照单独订阅：只有数据变化时才重组卡片，
+    // 曲线/间隔这些状态变化不会带着整列卡片一起重绘。
+    val snap = state.snapshot
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
@@ -98,17 +101,16 @@ fun MonitorScreen(vm: MonitorViewModel) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val snap = state.snapshot
-            banner(state)?.let { msg -> item { Banner(msg) } }
-            item { OverviewCard(snap) }
-            item { ChartCard(state, onInterval = vm::setInterval) }
-            if (snap?.hasSddc == true) item { SddcCard(snap) }
-            item { MmStatCard(snap) }
-            item { MemoryCard(snap) }
-            item { PagingCard(snap, state.vmRates) }
-            item { KernelCard(snap) }
-            item { RawCard(snap) }
-            item {
+            banner(state)?.let { msg -> item(key = "banner") { Banner(msg) } }
+            item(key = "overview") { OverviewCard(snap) }
+            item(key = "chart") { ChartCard(state, onInterval = vm::setInterval) }
+            if (snap?.hasSddc == true) item(key = "sddc") { SddcCard(snap) }
+            item(key = "mmstat") { MmStatCard(snap) }
+            item(key = "memory") { MemoryCard(snap) }
+            item(key = "paging") { PagingCard(snap, state.vmRates) }
+            item(key = "kernel") { KernelCard(snap) }
+            item(key = "raw") { RawCard(snap) }
+            item(key = "footnote") {
                 Text(
                     "数据来自 /sys/block/zram0 的 mm_stat、io_stat、sddc_stat。" +
                         "原始数据与压缩后包含已写回的部分，不等于当前占用；" +
@@ -275,21 +277,34 @@ private fun HistoryChart(history: List<HistoryPoint>, modifier: Modifier) {
     val grid = cs.outlineVariant.copy(alpha = 0.6f)
     val lineA = cs.primary
     val lineB = cs.tertiary
-    Canvas(modifier) {
-        val padLeft = 44.dp.toPx()
-        val chartH = size.height - 4.dp.toPx()
+
+    // 曲线缩放只在数据变化时算一次，不放在 DrawScope 里逐帧遍历。
+    val top = remember(history) {
         val maxV = (history.maxOfOrNull { maxOf(it.logical, it.pool) } ?: 0L).toFloat() * 1.1f
-        val top = if (maxV > 0f) maxV else 1f
-        for (i in 0..3) {
+        if (maxV > 0f) maxV else 1f
+    }
+    // 刻度文本测量结果也缓存，避免每帧重新排版。
+    val scaleLabels = remember(top, labelStyle) {
+        (0..3).map { i ->
+            val text = formatBytes((top * i / 3f).toLong()).replace(" ", "")
+            text to measurer.measure(text, labelStyle)
+        }
+    }
+    val strokeWidth = remember { 2.dp }
+    val padLeftDp = remember { 44.dp }
+
+    Canvas(modifier) {
+        val padLeft = padLeftDp.toPx()
+        val chartH = size.height - 4.dp.toPx()
+        scaleLabels.forEachIndexed { i, (_, layout) ->
             val y = chartH - chartH * i / 3f
             drawLine(grid, Offset(padLeft, y), Offset(size.width, y), strokeWidth = 1f)
-            val label = formatBytes((top * i / 3f).toLong()).replace(" ", "")
-            val layout = measurer.measure(label, labelStyle)
             drawText(layout, topLeft = Offset(0f, (y - layout.size.height).coerceAtLeast(0f)))
         }
         if (history.size < 2) return@Canvas
         val offset = HISTORY_MAX - history.size
-        fun x(i: Int) = padLeft + (size.width - padLeft) * (i + offset) / (HISTORY_MAX - 1).toFloat()
+        val usableW = size.width - padLeft
+        fun x(i: Int) = padLeft + usableW * (i + offset) / (HISTORY_MAX - 1).toFloat()
         fun y(v: Long) = chartH - chartH * v / top
         fun series(color: Color, pick: (HistoryPoint) -> Long) {
             val line = Path()
@@ -303,7 +318,7 @@ private fun HistoryChart(history: List<HistoryPoint>, modifier: Modifier) {
                 close()
             }
             drawPath(fill, color.copy(alpha = 0.12f))
-            drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(line, color, style = Stroke(strokeWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
         series(lineA) { it.logical }
         series(lineB) { it.pool }
