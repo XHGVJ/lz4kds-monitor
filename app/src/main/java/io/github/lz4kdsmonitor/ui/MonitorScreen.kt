@@ -464,14 +464,15 @@ private fun KernelCard(snap: Snapshot?) {
     SectionCard {
         Text("内核与 zram 状态", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
-        var first = true
-        fun row(k: String, val0: String) { InfoRow(k, val0, first = first); first = false }
-        row("内核", snap?.kernel ?: "–")
-        row("zram 模块", if (snap?.zramLoaded == true) "已加载" else "未加载")
-        row("swap", if (snap?.swapActive == true) "已启用" else "未启用")
-        row("容量 disksize", formatBytes(snap?.disksize))
-        row("initstate", snap?.initstate?.let { if (it == 0L) "0（未初始化）" else "$it（已初始化）" } ?: "–")
-        row("可用算法", snap?.algorithmList ?: "–")
+        val rows = listOf(
+            "内核" to (snap?.kernel ?: "–"),
+            "zram 模块" to (if (snap?.zramLoaded == true) "已加载" else "未加载"),
+            "swap" to (if (snap?.swapActive == true) "已启用" else "未启用"),
+            "容量 disksize" to formatBytes(snap?.disksize),
+            "initstate" to (snap?.initstate?.let { if (it == 0L) "0（未初始化）" else "$it（已初始化）" } ?: "–"),
+            "可用算法" to (snap?.algorithmList ?: "–"),
+        )
+        rows.forEachIndexed { i, (k, v) -> InfoRow(k, v, first = i == 0) }
     }
 }
 
